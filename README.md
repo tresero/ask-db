@@ -65,7 +65,7 @@ limited to zero-data-retention endpoints (`zdr`) unless its config says `"zero_r
 ## Safety
 
 - Read-only is enforced by the database, not by checking the SQL text: `ask_run` refuses outside a read-only
-  transaction (PostgREST runs STABLE functions in one).
+  transaction. PostgREST runs a POST to it in one, because it's a STABLE function (the tests check this).
 - The query runs as the person asking: their role, their rows. It is run as a subquery, so it can only be one SELECT.
 - **`set_config()` is taken away from everyone but PostgREST's login role.** Row security usually reads who is asking
   from the request's claims, a setting. If a query could call `set_config()`, it could change the claims or the role
@@ -105,7 +105,8 @@ A saved question doesn't go through ask-db: the page calls `ask_run(query, setti
 
 ## Setting it up
 
-1. `sudo ./build.sh` (tests in throwaway containers, then installs `/usr/local/bin/ask-db`).
+1. `sudo ./build.sh` (tests in throwaway containers, then installs `/usr/local/bin/ask-db`). The database checks run
+   the template in a Postgres container, then through this machine's own `postgrest` binary with a test key.
 2. `/etc/ask-db/config.json` from [deploy/config.example.json](deploy/config.example.json), a notes file per app, and
    the OpenRouter key in `/etc/ask-db/openrouter.key` (above).
 3. [deploy/ask-db.service](deploy/ask-db.service) to `/etc/systemd/system/`, then `systemctl enable --now ask-db`.
