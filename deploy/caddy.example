@@ -1,6 +1,7 @@
 # Inside the app's site block. The app's name goes to ask-db in X-Ask-App, set here: header_up replaces any value
-# the browser sends. Only /ask is passed on.
-handle /ask {
+# the browser sends. Only /ask and /ask/models are passed on.
+@ask path /ask /ask/*
+handle @ask {
 	reverse_proxy 127.0.0.1:3010 {
 		header_up X-Ask-App example
 	}

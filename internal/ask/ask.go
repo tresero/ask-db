@@ -1,8 +1,9 @@
 // Package ask answers one question: it gives the model the app's tables, runs the queries it writes through the
 // app's API as the person asking, and returns the last query that worked with its rows.
 //
-//	POST /ask   X-Ask-App: <app> (set by the web server)   Authorization: Bearer <the person's token>
-//	            {"question": "..."}
+//	POST /ask         X-Ask-App: <app> (set by the web server)   Authorization: Bearer <the person's token>
+//	                  {"question": "...", "model": "<optional: an id from /ask/models>"}
+//	GET  /ask/models  X-Ask-App: <app>: the models a question can use, and the default
 //	GET  /health
 package ask
 
@@ -31,9 +32,13 @@ const (
 
 // App is one app ask-db serves.
 type App struct {
-	Name         string
-	Model        model.Model
-	ModelName    string
+	Name string
+	// Model gives the model with this id; DefaultModel is used when a question names none.
+	Model        func(id string) model.Model
+	DefaultModel string
+	// Models lists the models a question may name (for this app: zero-retention ones when it asks for that).
+	// Nil allows only the default.
+	Models       func(ctx context.Context) ([]model.Info, error)
 	API          *pgrest.Client
 	Notes        string
 	ShareResults bool
@@ -56,6 +61,7 @@ type Answer struct {
 	Rows      [][]json.RawMessage `json:"rows"`
 	Truncated bool                `json:"truncated"`
 	Cost      float64             `json:"cost"`
+	Model     string              `json:"model"`
 }
 
 // Spend is what a question cost.
@@ -78,8 +84,9 @@ type NoAnswer struct{ Text string }
 
 func (e *NoAnswer) Error() string { return "no query worked" }
 
-// Ask answers one question.
-func (s *Service) Ask(ctx context.Context, app *App, token, question string) (*Answer, Spend, error) {
+// Ask answers one question with the model given by its id.
+func (s *Service) Ask(ctx context.Context, app *App, modelID, token, question string) (*Answer, Spend, error) {
+	m := app.Model(modelID)
 	var sp Spend
 	tables, err := app.API.Schema(ctx, token)
 	if err != nil {
@@ -94,7 +101,7 @@ func (s *Service) Ask(ctx context.Context, app *App, token, question string) (*A
 	var last *Answer
 	text := ""
 	for range app.MaxSteps {
-		r, err := app.Model.Reply(ctx, system, msgs, []model.Tool{runQuery})
+		r, err := m.Reply(ctx, system, msgs, []model.Tool{runQuery})
 		sp.add(r.Usage)
 		if err != nil {
 			return nil, sp, err
@@ -121,6 +128,7 @@ func (s *Service) Ask(ctx context.Context, app *App, token, question string) (*A
 	}
 	last.Answer = strings.TrimSpace(text)
 	last.Cost = sp.Cost
+	last.Model = modelID
 	return last, sp, nil
 }
 
@@ -160,6 +168,7 @@ func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	mux.HandleFunc("POST /ask", s.handleAsk)
+	mux.HandleFunc("GET /ask/models", s.handleModels)
 	return mux
 }
 
@@ -176,6 +185,7 @@ func (s *Service) handleAsk(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Question string `json:"question"`
+		Model    string `json:"model"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(&in); err != nil {
 		reply(w, http.StatusBadRequest, map[string]any{"error": `Send {"question": "..."}.`})
@@ -188,9 +198,29 @@ func (s *Service) handleAsk(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), askTimeout)
 	defer cancel()
-	ans, sp, err := s.Ask(ctx, app, token, q)
+	modelID := strings.TrimSpace(in.Model)
+	if modelID == "" {
+		modelID = app.DefaultModel
+	}
+	if modelID != app.DefaultModel {
+		if app.Models == nil {
+			reply(w, http.StatusBadRequest, map[string]any{"error": "This site uses one model only."})
+			return
+		}
+		list, err := app.Models(ctx)
+		if err != nil {
+			log.Printf("models for %s: %v", app.Name, err)
+			reply(w, http.StatusBadGateway, map[string]any{"error": "Can't get the list of models right now: try the default."})
+			return
+		}
+		if !listed(list, modelID) {
+			reply(w, http.StatusBadRequest, map[string]any{"error": "That model can't answer questions here: pick one from the list."})
+			return
+		}
+	}
+	ans, sp, err := s.Ask(ctx, app, modelID, token, q)
 	if !errors.Is(err, ErrSignIn) {
-		entry := costlog.Entry{App: app.Name, User: tokenUser(token), Question: q, Model: app.ModelName,
+		entry := costlog.Entry{App: app.Name, User: tokenUser(token), Question: q, Model: modelID,
 			Queries: sp.Queries, InTokens: sp.InTokens, OutTokens: sp.OutTokens, Cost: sp.Cost, OK: err == nil}
 		if err != nil {
 			entry.Error = err.Error()
@@ -217,6 +247,36 @@ func (s *Service) handleAsk(w http.ResponseWriter, r *http.Request) {
 		log.Printf("ask %s: %v", app.Name, err)
 		reply(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
 	}
+}
+
+// handleModels lists the models a question can name. They come from OpenRouter's public lists, so no sign-in is
+// needed to see them.
+func (s *Service) handleModels(w http.ResponseWriter, r *http.Request) {
+	app := s.Apps[r.Header.Get("X-Ask-App")]
+	if app == nil {
+		reply(w, http.StatusNotFound, map[string]any{"error": "ask-db isn't set up for this site."})
+		return
+	}
+	list := []model.Info{}
+	if app.Models != nil {
+		var err error
+		if list, err = app.Models(r.Context()); err != nil {
+			log.Printf("models for %s: %v", app.Name, err)
+			reply(w, http.StatusBadGateway, map[string]any{"error": "Can't get the list of models right now.",
+				"default": app.DefaultModel})
+			return
+		}
+	}
+	reply(w, http.StatusOK, map[string]any{"default": app.DefaultModel, "models": list})
+}
+
+func listed(list []model.Info, id string) bool {
+	for _, m := range list {
+		if m.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func reply(w http.ResponseWriter, status int, body any) {

@@ -22,6 +22,7 @@ type fakeModel struct {
 	replies []model.Reply
 	system  string
 	seen    [][]model.Message
+	ids     []string // the model ids asked for
 }
 
 func (f *fakeModel) Reply(_ context.Context, system string, msgs []model.Message, _ []model.Tool) (model.Reply, error) {
@@ -92,7 +93,11 @@ func fakeAPI(t *testing.T) *httptest.Server {
 
 func newApp(t *testing.T, m *fakeModel, share bool) (*Service, *App, func()) {
 	api := fakeAPI(t)
-	app := &App{Name: "books", Model: m, ModelName: "some/model", API: &pgrest.Client{Base: api.URL},
+	app := &App{Name: "books", Model: func(id string) model.Model { m.ids = append(m.ids, id); return m },
+		DefaultModel: "some/model", API: &pgrest.Client{Base: api.URL},
+		Models: func(context.Context) ([]model.Info, error) {
+			return []model.Info{{ID: "some/model"}, {ID: "free/one:free", Name: "Free one"}}, nil
+		},
 		Notes: "Money is in USD.", ShareResults: share, MaxSteps: 4, RowsToModel: 50}
 	return &Service{Apps: map[string]*App{"books": app}}, app, api.Close
 }
@@ -101,7 +106,7 @@ func TestAskSharedResults(t *testing.T) {
 	m := &fakeModel{replies: []model.Reply{call("select good"), done("Two books earned money.")}}
 	svc, app, stop := newApp(t, m, true)
 	defer stop()
-	ans, sp, err := svc.Ask(context.Background(), app, "tok", "Which books earned money?")
+	ans, sp, err := svc.Ask(context.Background(), app, "some/model", "tok", "Which books earned money?")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +132,7 @@ func TestAskResultsStayHome(t *testing.T) {
 	m := &fakeModel{replies: []model.Reply{call("select data"), call("select bad"), call("select good"), done("The table lists books.")}}
 	svc, app, stop := newApp(t, m, false)
 	defer stop()
-	ans, _, err := svc.Ask(context.Background(), app, "tok", "Who?")
+	ans, _, err := svc.Ask(context.Background(), app, "some/model", "tok", "Who?")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +156,7 @@ func TestAskNoWorkingQuery(t *testing.T) {
 	m := &fakeModel{replies: []model.Reply{call("select bad"), call("select bad"), call("select bad"), call("select bad")}}
 	svc, app, stop := newApp(t, m, true)
 	defer stop()
-	if _, _, err := svc.Ask(context.Background(), app, "tok", "q"); err == nil {
+	if _, _, err := svc.Ask(context.Background(), app, "some/model", "tok", "q"); err == nil {
 		t.Fatal("answered")
 	} else if _, ok := err.(*NoAnswer); !ok {
 		t.Fatalf("error %v", err)
@@ -220,6 +225,28 @@ func TestHandler(t *testing.T) {
 	if err := json.Unmarshal(b, &e); err != nil || e.User != "ann@example.org" || e.Question != "Which books?" ||
 		e.Queries != 1 || !e.OK || e.Model != "some/model" {
 		t.Errorf("log %s", b)
+	}
+
+	m.replies = []model.Reply{call("select good"), done("Done.")}
+	rec = post(svc, "books", "Bearer "+token("ann@example.org"), `{"question":"Which books?","model":"free/one:free"}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"model":"free/one:free"`) || m.ids[len(m.ids)-1] != "free/one:free" {
+		t.Errorf("picked model: %d %s %v", rec.Code, rec.Body, m.ids)
+	}
+	b, _ = os.ReadFile(files[0])
+	if !strings.Contains(string(b), `"model":"free/one:free"`) {
+		t.Errorf("log doesn't name the picked model: %s", b)
+	}
+	if rec = post(svc, "books", "Bearer tok", `{"question":"q","model":"trains/on-data"}`); rec.Code != 400 {
+		t.Errorf("unlisted model: %d %s", rec.Code, rec.Body)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/ask/models", nil)
+	req.Header.Set("X-Ask-App", "books")
+	mrec := httptest.NewRecorder()
+	svc.Handler().ServeHTTP(mrec, req)
+	if mrec.Code != 200 || !strings.Contains(mrec.Body.String(), `"default":"some/model"`) ||
+		!strings.Contains(mrec.Body.String(), `"free/one:free"`) {
+		t.Errorf("models: %d %s", mrec.Code, mrec.Body)
 	}
 
 	m.replies = []model.Reply{done("Those tables don't hold that.")}

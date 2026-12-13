@@ -32,16 +32,33 @@ func main() {
 	modelHTTP := &http.Client{Timeout: 150 * time.Second}
 	apiHTTP := &http.Client{Timeout: 60 * time.Second}
 	svc := &ask.Service{Apps: map[string]*ask.App{}, Log: &costlog.Log{Dir: cfg.LogDir, Months: cfg.LogMonths}}
+	catalog := &model.Catalog{HTTP: &http.Client{Timeout: 30 * time.Second}}
 	for name, a := range cfg.Apps {
-		var m model.Model
+		app := &ask.App{Name: name, DefaultModel: a.Model, API: &pgrest.Client{Base: a.API, HTTP: apiHTTP},
+			Notes: a.Notes, ShareResults: a.ShareResults, MaxSteps: a.MaxSteps, RowsToModel: a.RowsToModel}
 		switch a.Provider {
 		case "openrouter":
-			m = &model.OpenRouter{Key: cfg.Providers[a.Provider].Key, Model: a.Model, ZeroRetention: a.ZDR(), HTTP: modelHTTP}
+			key, zdr := cfg.Providers[a.Provider].Key, a.ZDR()
+			app.Model = func(id string) model.Model {
+				return &model.OpenRouter{Key: key, Model: id, ZeroRetention: zdr, HTTP: modelHTTP}
+			}
+			app.Models = func(ctx context.Context) ([]model.Info, error) {
+				all, err := catalog.Models(ctx)
+				if err != nil || !zdr {
+					return all, err
+				}
+				list := []model.Info{}
+				for _, m := range all {
+					if m.ZDR {
+						list = append(list, m)
+					}
+				}
+				return list, nil
+			}
 		default:
 			log.Fatalf("app %s: provider %s isn't supported", name, a.Provider)
 		}
-		svc.Apps[name] = &ask.App{Name: name, Model: m, ModelName: a.Model, API: &pgrest.Client{Base: a.API, HTTP: apiHTTP},
-			Notes: a.Notes, ShareResults: a.ShareResults, MaxSteps: a.MaxSteps, RowsToModel: a.RowsToModel}
+		svc.Apps[name] = app
 		results := "stay on the server"
 		if a.ShareResults {
 			results = "shared with the model"

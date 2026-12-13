@@ -79,10 +79,20 @@ limited to zero-data-retention endpoints (`zdr`) unless its config says `"zero_r
 ## API
 
     POST /ask    X-Ask-App: <app> (set by the web server)   Authorization: Bearer <the person's token>
-                 {"question": "..."}
-    200          {"answer", "query", "settings", "columns", "rows", "truncated", "cost"}
-    401          sign in again          422  no query worked ({"error", "answer"})
+                 {"question": "...", "model": "<optional: an id from /ask/models>"}
+    200          {"answer", "query", "settings", "columns", "rows", "truncated", "cost", "model"}
+    400          a model that isn't on the list     401  sign in again     422  no query worked ({"error", "answer"})
     502 / 504    the model or the app's API failed / took too long
+
+    GET /ask/models   X-Ask-App: <app>
+    200          {"default": "<the app's model>", "models": [{"id", "name", "in", "out", "context", "zdr"}]}
+
+Each question can name its own model, free or paid. The list holds the OpenRouter models that can run queries (no
+batch variants, no routers), and for an app with zero retention only those with a zero-retention endpoint; `in` and
+`out` are dollars per million tokens. It comes from OpenRouter's public lists and is kept an hour. The list is for
+choosing: what keeps data safe is that every request still forbids data collection (and asks for zero retention),
+so OpenRouter refuses a model with no endpoint that meets that. Free models are mostly free because their hosts keep
+or train on what they're sent, so few of them qualify.
 
 A saved question doesn't go through ask-db: the page calls `ask_run(query, settings)` through the app's API.
 
