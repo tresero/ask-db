@@ -86,11 +86,28 @@ limited to zero-data-retention endpoints (`zdr`) unless its config says `"zero_r
 
 A saved question doesn't go through ask-db: the page calls `ask_run(query, settings)` through the app's API.
 
+## Getting an OpenRouter key
+
+1. Make an account at [openrouter.ai](https://openrouter.ai).
+2. Add credits on the Credits page of your account settings. OpenRouter is prepaid: questions stop when the credits
+   run out, so nothing is billed beyond them.
+3. On the [Privacy settings page](https://openrouter.ai/settings/privacy), turn off routing to providers that may
+   train on your data, for paid and for free models (there is a setting for each). ask-db refuses those providers on
+   every request anyway; this covers anything else that uses the account.
+4. On the Keys page of your account settings, create a key for ask-db. Give it a name (`ask-db`) and, if you like, a
+   credit limit. The key (`sk-or-...`) is shown once: copy it.
+5. Put it on the server without it showing on screen or landing in the shell's history:
+
+       sudo install -d -m 755 /etc/ask-db
+       sudo sh -c 'umask 077; read -rsp "OpenRouter key: " k; echo; printf "%s\n" "$k" > /etc/ask-db/openrouter.key'
+
+   Then `sudo systemctl restart ask-db` if it's already running.
+
 ## Setting it up
 
 1. `sudo ./build.sh` (tests in throwaway containers, then installs `/usr/local/bin/ask-db`).
 2. `/etc/ask-db/config.json` from [deploy/config.example.json](deploy/config.example.json), a notes file per app, and
-   the OpenRouter key in `/etc/ask-db/openrouter.key` (mode 600).
+   the OpenRouter key in `/etc/ask-db/openrouter.key` (above).
 3. [deploy/ask-db.service](deploy/ask-db.service) to `/etc/systemd/system/`, then `systemctl enable --now ask-db`.
 4. In each app: [sql/ask-db.sql](sql/ask-db.sql) through its migrations, the time limit, table comments, the
    [Caddy route](deploy/caddy.example), and an Ask page.
