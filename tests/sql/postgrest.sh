@@ -19,10 +19,6 @@ jwt-secret = "$secret"
 CONF
 "$POSTGREST" "$dir/conf" > "$dir/log" 2>&1 &
 pid=$!
-for _ in $(seq 50); do
-  [[ $(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/" || true) != 000 ]] && break
-  sleep 0.2
-done
 
 b64() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 jwt() {
@@ -33,6 +29,15 @@ jwt() {
 }
 org1=$(jwt '{"role":"web_user","org":1,"email":"ann@example.org"}')
 org2=$(jwt '{"role":"web_user","org":2,"email":"bo@example.org"}')
+
+# Ready once a signed-in call gets past "can't connect" (000) and "loading the schema" (503). A call without a token
+# is refused before the schema is loaded, so it can't tell.
+for _ in $(seq 100); do
+  code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$port/rpc/ask_schema" \
+    -H "Authorization: Bearer $org1" -H 'Content-Type: application/json' -d '{}' || true)
+  [[ $code != 000 && $code != 503 ]] && break
+  sleep 0.2
+done
 
 fail=0
 check() { # name, expected status, expected text, curl arguments...
