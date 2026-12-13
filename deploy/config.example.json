@@ -1,0 +1,18 @@
+{
+  "listen": "127.0.0.1:3010",
+  "log_dir": "/var/log/ask-db",
+  "log_months": 12,
+  "providers": {
+    "openrouter": {"key_file": "openrouter.key"}
+  },
+  "apps": {
+    "example": {
+      "api": "http://127.0.0.1:3000",
+      "provider": "openrouter",
+      "model": "anthropic/claude-opus-5.5",
+      "notes_file": "/etc/ask-db/example.md",
+      "share_results": false,
+      "zero_retention": true
+    }
+  }
+}

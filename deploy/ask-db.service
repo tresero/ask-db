@@ -1,0 +1,33 @@
+[Unit]
+Description=ask-db: plain-English questions to apps' databases (127.0.0.1:3010)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Code: /var/www/ask-db (build.sh tests, builds and installs the binary). Settings: /etc/ask-db/config.json and the
+# notes files it names, readable by all (no secrets in them). The OpenRouter key is copied in at start, as a
+# credential: after changing /etc/ask-db/openrouter.key, restart.
+ExecStart=/usr/local/bin/ask-db -config /etc/ask-db/config.json
+LoadCredential=openrouter.key:/etc/ask-db/openrouter.key
+DynamicUser=yes
+LogsDirectory=ask-db
+LogsDirectoryMode=0750
+Restart=always
+RestartSec=5
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

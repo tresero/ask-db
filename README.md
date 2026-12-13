@@ -7,7 +7,7 @@ It serves apps built on [PostgREST](https://postgrest.org): it never holds datab
 passes the person's own sign-in token to the app's API, so the app's own rules (roles, row-level security) decide what
 they can see.
 
-**Status: design.** No code yet; this README is the plan.
+**Status: first version, not yet in use.**
 
 ## How a question works
 
@@ -22,20 +22,21 @@ Each question stands alone. To refine one, edit it and ask again.
 
 ## The pieces
 
-**ask-db**: one Go program. It runs on the same server as the apps, reachable only through each app's own site at
-`/ask`. Server config (not in this repo):
+**ask-db**: one Go program with no dependencies outside Go's standard library. It runs on the same server as the
+apps, reachable only through each app's own site at `/ask`. Server config (not in this repo; see
+[deploy/config.example.json](deploy/config.example.json)):
 
 - API keys, readable only by the service.
 - One entry per app: its PostgREST address, the provider and model, its notes for the model, and whether results may
-  be shared with the model.
+  be shared with the model. Unknown settings are refused.
 
-**In each app's database**, from a template in this repo, added through the app's own migrations:
+**In each app's database**: [sql/ask-db.sql](sql/ask-db.sql), added through the app's own migrations:
 
-- `ask_run(query, settings)`: runs one query. It refuses unless the transaction is read-only, and caps the rows and the
-  time.
-- `ask_schema()`: the tables and columns the caller can see, with their comments. The descriptions are
-  `COMMENT ON` text kept in the app's own migrations, next to the tables they describe.
+- `ask_run(query, settings, max_rows)`: runs one query, read-only, as the caller.
+- `ask_schema()`: the tables and views the caller can read, with their columns and `COMMENT ON` descriptions. The
+  descriptions live in the app's own migrations, next to the tables they describe.
 - `ask_saved`: saved questions (below).
+- Only PostgREST's login role may call `set_config()` (see Safety).
 
 **In each app**, an Ask page: the question box, the answer, a sortable table with CSV download, the query, and Save.
 An example page for react-admin / ra-core apps is in this repo.
@@ -50,9 +51,9 @@ model, no cost, the same query every time. The model writes values worth changin
 
 Each app picks a provider and model: [OpenRouter](https://openrouter.ai) first, the Anthropic API directly later.
 
-**No training, ever.** On OpenRouter, every request forbids providers that collect or train on data, and asks for
-zero-retention routing where it's offered: this doesn't rely on account settings. Config that would allow training
-is refused at start.
+**No training, ever.** On OpenRouter, every request carries `data_collection: "deny"`, so providers that store or train
+on data are never used, whatever the account's settings say. There is no setting to turn this off. Each app is also
+limited to zero-data-retention endpoints (`zdr`) unless its config says `"zero_retention": false`.
 
 ## What leaves the server
 
@@ -63,10 +64,36 @@ is refused at start.
 
 ## Safety
 
-- Read-only is enforced by the database, not by checking the SQL text.
-- The query runs as the person asking: their role, their rows.
-- Row and time limits on every query.
+- Read-only is enforced by the database, not by checking the SQL text: `ask_run` refuses outside a read-only
+  transaction (PostgREST runs STABLE functions in one).
+- The query runs as the person asking: their role, their rows. It is run as a subquery, so it can only be one SELECT.
+- **`set_config()` is taken away from everyone but PostgREST's login role.** Row security usually reads who is asking
+  from the request's claims, a setting. If a query could call `set_config()`, it could change the claims or the role
+  and read past row security. `ask_run` also refuses if the claims or role changed while the query ran.
+- While a query runs, the request's headers and cookies read as empty, so it can't read the person's token.
+- Row and time limits on every query (the time limit is set in PostgREST's pre-request function: see the template).
 - No database credentials or signing keys in ask-db.
+- When results stay home, a failed query's error goes to the model only when it comes from the query's text (syntax,
+  unknown names, limits); a data error can quote a value, so only its code is sent.
+
+## API
+
+    POST /ask    X-Ask-App: <app> (set by the web server)   Authorization: Bearer <the person's token>
+                 {"question": "..."}
+    200          {"answer", "query", "settings", "columns", "rows", "truncated", "cost"}
+    401          sign in again          422  no query worked ({"error", "answer"})
+    502 / 504    the model or the app's API failed / took too long
+
+A saved question doesn't go through ask-db: the page calls `ask_run(query, settings)` through the app's API.
+
+## Setting it up
+
+1. `sudo ./build.sh` (tests in throwaway containers, then installs `/usr/local/bin/ask-db`).
+2. `/etc/ask-db/config.json` from [deploy/config.example.json](deploy/config.example.json), a notes file per app, and
+   the OpenRouter key in `/etc/ask-db/openrouter.key` (mode 600).
+3. [deploy/ask-db.service](deploy/ask-db.service) to `/etc/systemd/system/`, then `systemctl enable --now ask-db`.
+4. In each app: [sql/ask-db.sql](sql/ask-db.sql) through its migrations, the time limit, table comments, the
+   [Caddy route](deploy/caddy.example), and an Ask page.
 
 ## Cost log
 
