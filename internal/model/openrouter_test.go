@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -140,5 +141,34 @@ func TestOpenRouterTrainingOnlyForDataPolicy(t *testing.T) {
 	o := &OpenRouter{URL: srv.URL, Model: "m", AllowTraining: true}
 	if _, err := o.Reply(context.Background(), "s", []Message{{Role: "user", Text: "q"}}, nil); err == nil || n != 1 {
 		t.Errorf("another refusal was retried: %v, %d requests", err, n)
+	}
+}
+
+func TestOpenRouterBusy(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(429)
+		_, _ = w.Write([]byte(`{"error":{"code":429,"message":"Provider returned error",
+			"metadata":{"raw":"g/free:free is temporarily rate-limited upstream.","provider_name":"Google"}}}`))
+	}))
+	defer srv.Close()
+	o := &OpenRouter{URL: srv.URL, Model: "g/free:free"}
+	_, err := o.Reply(context.Background(), "s", []Message{{Role: "user", Text: "q"}}, nil)
+	var me *Error
+	if !errors.As(err, &me) || me.Status != 429 || !strings.Contains(me.Message, "g/free:free is busy") ||
+		!strings.Contains(me.Message, "rate-limited upstream") {
+		t.Errorf("busy: %v", err)
+	}
+}
+
+func TestOpenRouterRawObjectIgnored(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(400)
+		_, _ = w.Write([]byte(`{"error":{"code":400,"message":"Bad request","metadata":{"raw":{"x":1}}}}`))
+	}))
+	defer srv.Close()
+	_, err := (&OpenRouter{URL: srv.URL, Model: "m"}).Reply(context.Background(), "s", []Message{{Role: "user", Text: "q"}}, nil)
+	var me *Error
+	if !errors.As(err, &me) || me.Message != "Bad request" {
+		t.Errorf("raw object: %v", err)
 	}
 }

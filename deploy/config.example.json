@@ -12,7 +12,8 @@
       "model": "anthropic/claude-opus-5.5",
       "notes_file": "/etc/ask-db/example.md",
       "share_results": false,
-      "zero_retention": true
+      "zero_retention": true,
+      "allow_training": false
     }
   }
 }

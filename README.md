@@ -87,6 +87,8 @@ OpenRouter still refuses. Each app is also limited to zero-data-retention endpoi
     200          {"answer", "query", "settings", "columns", "rows", "truncated", "cost", "model"}
     400          a model that isn't on the list     401  sign in again     422  no query worked ({"error", "answer"})
     502 / 504    the model or the app's API failed / took too long
+                 (the error says why: the host's own message, and for 429 that the model is busy, as free
+                 models often are, so try again shortly or pick another)
 
     GET /ask/models   X-Ask-App: <app>
     200          {"default": "<the app's model>", "models": [{"id", "name", "in", "out", "context", "zdr", "trains"}]}

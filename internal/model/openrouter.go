@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 )
 
 // OpenRouterURL is OpenRouter's chat completions endpoint.
@@ -61,6 +62,8 @@ type orError struct {
 	Metadata struct {
 		// FailedRoutingStep names the filter that left no host, e.g. "Filter by Data Policy".
 		FailedRoutingStep string `json:"failed_routing_step"`
+		// Raw is the host's own error, when OpenRouter passes one on (a string, or sometimes an object).
+		Raw json.RawMessage `json:"raw"`
 	} `json:"metadata"`
 }
 
@@ -176,6 +179,15 @@ func (o *OpenRouter) send(ctx context.Context, req orRequest) (out orResponse, s
 			if out.Error.Message != "" {
 				msg = out.Error.Message
 			}
+			// "Provider returned error" says nothing: the host's own words are in metadata.raw.
+			var raw string
+			if json.Unmarshal(out.Error.Metadata.Raw, &raw) == nil && strings.TrimSpace(raw) != "" {
+				msg = strings.TrimSpace(raw)
+			}
+		}
+		if resp.StatusCode == http.StatusTooManyRequests {
+			msg = o.Model + " is busy at its host (rate-limited), which is common for free models: try again in a " +
+				"minute, or pick another model. (" + msg + ")"
 		}
 		return out, step, &Error{Status: resp.StatusCode, Message: msg}
 	}
