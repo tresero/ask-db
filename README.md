@@ -51,9 +51,13 @@ model, no cost, the same query every time. The model writes values worth changin
 
 Each app picks a provider and model: [OpenRouter](https://openrouter.ai) first, the Anthropic API directly later.
 
-**No training, ever.** On OpenRouter, every request carries `data_collection: "deny"`, so providers that store or train
-on data are never used, whatever the account's settings say. There is no setting to turn this off. Each app is also
-limited to zero-data-retention endpoints (`zdr`) unless its config says `"zero_retention": false`.
+**No training unless the app allows it.** On OpenRouter, every request first carries `data_collection: "deny"`, so
+providers that store or train on data aren't used. An app whose config says `"allow_training": true` (it needs
+`"zero_retention": false`) may also use models whose every host trains: when OpenRouter refuses a request because no
+host meets the data policy, it is sent again allowing them. A model with any host that doesn't train is never sent to
+one that does. The OpenRouter account's privacy settings must allow training too, for free and for paid models, or
+OpenRouter still refuses. Each app is also limited to zero-data-retention endpoints (`zdr`) unless its config says
+`"zero_retention": false`.
 
 ## What leaves the server
 
@@ -85,14 +89,16 @@ limited to zero-data-retention endpoints (`zdr`) unless its config says `"zero_r
     502 / 504    the model or the app's API failed / took too long
 
     GET /ask/models   X-Ask-App: <app>
-    200          {"default": "<the app's model>", "models": [{"id", "name", "in", "out", "context", "zdr"}]}
+    200          {"default": "<the app's model>", "models": [{"id", "name", "in", "out", "context", "zdr", "trains"}]}
 
 Each question can name its own model, free or paid. The list holds the OpenRouter models that can run queries (no
 batch variants, no routers), and for an app with zero retention only those with a zero-retention endpoint; `in` and
-`out` are dollars per million tokens. It comes from OpenRouter's public lists and is kept an hour. The list is for
-choosing: what keeps data safe is that every request still forbids data collection (and asks for zero retention),
-so OpenRouter refuses a model with no endpoint that meets that. Free models are mostly free because their hosts keep
-or train on what they're sent, so few of them qualify.
+`out` are dollars per million tokens. It comes from OpenRouter's public lists and is kept an hour.
+
+`trains` marks a model whose every host may keep and train on what it's sent; they're listed only for an app that
+allows training. OpenRouter's lists don't say this, so ask-db asks its router, once a day for each model: a request
+that refuses such hosts and asks for a parameter the model doesn't take is refused at "Filter by Data Policy" when no
+host is left, and at "Filter by Parameters" when one is. No model runs, so it costs nothing.
 
 A saved question doesn't go through ask-db: the page calls `ask_run(query, settings)` through the app's API.
 
@@ -102,8 +108,8 @@ A saved question doesn't go through ask-db: the page calls `ask_run(query, setti
 2. Add credits on the Credits page of your account settings. OpenRouter is prepaid: questions stop when the credits
    run out, so nothing is billed beyond them.
 3. On the [Privacy settings page](https://openrouter.ai/settings/privacy), turn off routing to providers that may
-   train on your data, for paid and for free models (there is a setting for each). ask-db refuses those providers on
-   every request anyway; this covers anything else that uses the account.
+   train on your data, for paid and for free models (there is a setting for each), unless an app allows training:
+   then turn on the ones it should use. ask-db refuses those providers anyway for apps that don't allow it.
 4. On the Keys page of your account settings, create a key for ask-db. Give it a name (`ask-db`) and, if you like, a
    credit limit. The key (`sk-or-...`) is shown once: copy it.
 5. Put it on the server without it showing on screen or landing in the shell's history:

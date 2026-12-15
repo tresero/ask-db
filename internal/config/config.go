@@ -1,5 +1,5 @@
-// Package config reads ask-db's settings file (JSON). Unknown settings are refused, so a setting that doesn't
-// exist, such as one to allow training, stops the service instead of being ignored.
+// Package config reads ask-db's settings file (JSON). Unknown settings are refused, so a misspelt setting stops the
+// service instead of being ignored.
 package config
 
 import (
@@ -36,8 +36,11 @@ type App struct {
 	NotesFile     string `json:"notes_file"`     // what the model should know about the app (Markdown)
 	ShareResults  bool   `json:"share_results"`  // may the model see result rows? default false
 	ZeroRetention *bool  `json:"zero_retention"` // only zero-data-retention endpoints; default true
-	MaxSteps      int    `json:"max_steps"`      // model turns per question, default 6
-	RowsToModel   int    `json:"rows_to_model"`  // rows the model sees when sharing, default 50
+	// AllowTraining lets a question use a model whose every host may keep and train on what it's sent. A model with
+	// any host that doesn't is still only sent there. Default false; needs zero_retention false.
+	AllowTraining bool `json:"allow_training"`
+	MaxSteps      int  `json:"max_steps"`     // model turns per question, default 6
+	RowsToModel   int  `json:"rows_to_model"` // rows the model sees when sharing, default 50
 
 	Name  string `json:"-"`
 	Notes string `json:"-"`
@@ -122,6 +125,9 @@ func Load(path string, readFile func(string) ([]byte, error), credDir string) (*
 		}
 		if strings.TrimSpace(a.Model) == "" {
 			return nil, fmt.Errorf("%s: app %s: no model", path, name)
+		}
+		if a.AllowTraining && a.ZDR() {
+			return nil, fmt.Errorf("%s: app %s: allow_training needs \"zero_retention\": false", path, name)
 		}
 		if a.MaxSteps == 0 {
 			a.MaxSteps = 6

@@ -37,10 +37,28 @@ func TestLoad(t *testing.T) {
 	}
 }
 
+func TestLoadAllowTraining(t *testing.T) {
+	j := strings.Replace(good, `"share_results": true`, `"zero_retention": false, "allow_training": true`, 1)
+	c, err := Load("/c.json", files(map[string]string{"/c.json": j, "/creds/openrouter.key": "k",
+		"/etc/ask-db/books.md": ""}), "/creds")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := c.Apps["books"]; !a.AllowTraining || a.ZDR() {
+		t.Errorf("app %+v", a)
+	}
+	c, _ = Load("/c.json", files(map[string]string{"/c.json": good, "/creds/openrouter.key": "k",
+		"/etc/ask-db/books.md": ""}), "/creds")
+	if c.Apps["books"].AllowTraining {
+		t.Error("allow_training is on by default")
+	}
+}
+
 func TestLoadRefuses(t *testing.T) {
 	base := map[string]string{"/creds/openrouter.key": "k", "/etc/ask-db/books.md": ""}
 	for name, tc := range map[string]struct{ json, want string }{
-		"unknown setting":  {strings.Replace(good, `"share_results": true`, `"allow_training": true`, 1), "allow_training"},
+		"unknown setting":  {strings.Replace(good, `"share_results": true`, `"allow_trainng": true`, 1), "allow_trainng"},
+		"training and zdr": {strings.Replace(good, `"share_results": true`, `"allow_training": true`, 1), "allow_training needs"},
 		"unknown provider": {strings.Replace(good, `"openrouter": {`, `"other": {`, 1), "unknown provider"},
 		"no model":         {strings.Replace(good, `"some/model"`, `""`, 1), "no model"},
 		"bad api":          {strings.Replace(good, `http://127.0.0.1:3003/`, `127.0.0.1:3003`, 1), "api"},

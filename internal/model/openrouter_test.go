@@ -92,3 +92,53 @@ func TestOpenRouterErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenRouterTraining(t *testing.T) {
+	var sent []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var got map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		dc := got["provider"].(map[string]any)["data_collection"].(string)
+		sent = append(sent, dc)
+		if dc == "deny" {
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte(`{"error":{"code":404,"message":"No endpoints found matching your data policy",
+				"metadata":{"failed_routing_step":"Filter by Data Policy"}}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"hi"}}]}`))
+	}))
+	defer srv.Close()
+
+	// Allowed: refused with "deny", then sent again allowing hosts that train.
+	o := &OpenRouter{URL: srv.URL, Model: "m", AllowTraining: true}
+	if r, err := o.Reply(context.Background(), "s", []Message{{Role: "user", Text: "q"}}, nil); err != nil || r.Text != "hi" {
+		t.Fatalf("allowed: %v %v", r, err)
+	}
+	if len(sent) != 2 || sent[0] != "deny" || sent[1] != "allow" {
+		t.Errorf("allowed sent %v", sent)
+	}
+
+	// Not allowed: the refusal stands, and nothing is sent again.
+	sent = nil
+	o.AllowTraining = false
+	_, err := o.Reply(context.Background(), "s", []Message{{Role: "user", Text: "q"}}, nil)
+	var me *Error
+	if !errors.As(err, &me) || me.Status != 404 || len(sent) != 1 {
+		t.Errorf("not allowed: %v, sent %v", err, sent)
+	}
+}
+
+func TestOpenRouterTrainingOnlyForDataPolicy(t *testing.T) {
+	n := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n++
+		w.WriteHeader(404)
+		_, _ = w.Write([]byte(`{"error":{"code":404,"message":"No endpoints","metadata":{"failed_routing_step":"Filter by Parameters"}}}`))
+	}))
+	defer srv.Close()
+	o := &OpenRouter{URL: srv.URL, Model: "m", AllowTraining: true}
+	if _, err := o.Reply(context.Background(), "s", []Message{{Role: "user", Text: "q"}}, nil); err == nil || n != 1 {
+		t.Errorf("another refusal was retried: %v, %d requests", err, n)
+	}
+}

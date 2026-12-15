@@ -32,24 +32,27 @@ func main() {
 	modelHTTP := &http.Client{Timeout: 150 * time.Second}
 	apiHTTP := &http.Client{Timeout: 60 * time.Second}
 	svc := &ask.Service{Apps: map[string]*ask.App{}, Log: &costlog.Log{Dir: cfg.LogDir, Months: cfg.LogMonths}}
-	catalog := &model.Catalog{HTTP: &http.Client{Timeout: 30 * time.Second}}
+	// The OpenRouter key lets the catalog find the models that only have hosts that train (none run, no cost).
+	catalog := &model.Catalog{HTTP: &http.Client{Timeout: 30 * time.Second}, Key: cfg.Providers["openrouter"].Key}
 	for name, a := range cfg.Apps {
 		app := &ask.App{Name: name, DefaultModel: a.Model, API: &pgrest.Client{Base: a.API, HTTP: apiHTTP},
 			Notes: a.Notes, ShareResults: a.ShareResults, MaxSteps: a.MaxSteps, RowsToModel: a.RowsToModel}
 		switch a.Provider {
 		case "openrouter":
-			key, zdr := cfg.Providers[a.Provider].Key, a.ZDR()
+			key, zdr, training := cfg.Providers[a.Provider].Key, a.ZDR(), a.AllowTraining
 			app.Model = func(id string) model.Model {
-				return &model.OpenRouter{Key: key, Model: id, ZeroRetention: zdr, HTTP: modelHTTP}
+				return &model.OpenRouter{Key: key, Model: id, ZeroRetention: zdr, AllowTraining: training, HTTP: modelHTTP}
 			}
+			// The models this app can use: with zero retention, those with such an endpoint; without training,
+			// not those whose every host trains (OpenRouter would refuse them).
 			app.Models = func(ctx context.Context) ([]model.Info, error) {
 				all, err := catalog.Models(ctx)
-				if err != nil || !zdr {
-					return all, err
+				if err != nil {
+					return nil, err
 				}
 				list := []model.Info{}
 				for _, m := range all {
-					if m.ZDR {
+					if (!zdr || m.ZDR) && (training || !m.Trains) {
 						list = append(list, m)
 					}
 				}
@@ -63,11 +66,13 @@ func main() {
 		if a.ShareResults {
 			results = "shared with the model"
 		}
-		log.Printf("app %s: %s via %s (zero retention %v), results %s", name, a.Model, a.Provider, a.ZDR(), results)
+		log.Printf("app %s: %s via %s (zero retention %v, training allowed %v), results %s", name, a.Model,
+			a.Provider, a.ZDR(), a.AllowTraining, results)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	go catalog.WatchTraining(ctx)
 	srv := &http.Server{Addr: cfg.Listen, Handler: svc.Handler(), ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, WriteTimeout: 4 * time.Minute, IdleTimeout: 60 * time.Second}
 	go func() {
