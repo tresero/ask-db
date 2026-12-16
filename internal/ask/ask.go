@@ -1,4 +1,4 @@
-// Package ask answers one question: it gives the model the app's tables, runs the queries it writes through the
+// Package ask answers one question: it gives the model the app's tables and its people's corrections, runs the queries it writes through the
 // app's API as the person asking, and returns the last query that worked with its rows.
 //
 //	POST /ask         X-Ask-App: <app> (set by the web server)   Authorization: Bearer <the person's token>
@@ -96,7 +96,12 @@ func (s *Service) Ask(ctx context.Context, app *App, modelID, token, question st
 		}
 		return nil, sp, fmt.Errorf("the database isn't ready for questions: %w", err)
 	}
-	system := systemPrompt(app, tables)
+	notes, err := app.API.Notes(ctx, token)
+	if err != nil {
+		log.Printf("corrections for %s: %v", app.Name, err)
+		notes = nil
+	}
+	system := systemPrompt(app, tables, notes)
 	msgs := []model.Message{{Role: "user", Text: question}}
 	var last *Answer
 	text := ""

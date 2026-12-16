@@ -6,7 +6,7 @@
 --   authenticator  PostgREST's login role
 --   web_roles      the roles signed-in people get, comma-separated
 --
--- It is safe to run again. Then add the time limit (step 5) and describe the tables (step 6).
+-- It is safe to run again. Then add the time limit (step 6) and describe the tables (step 7).
 
 \set ON_ERROR_STOP on
 BEGIN;
@@ -78,7 +78,7 @@ AS $fn$
     FROM pg_class c
    WHERE c.relnamespace = current_schema()::text::regnamespace
      AND c.relkind IN ('r', 'v', 'm', 'p', 'f')
-     AND c.relname <> 'ask_saved'
+     AND c.relname NOT IN ('ask_saved', 'ask_correction')
      AND has_table_privilege(c.oid, 'SELECT')
 $fn$;
 
@@ -95,13 +95,35 @@ CREATE TABLE IF NOT EXISTS :"schema".ask_saved (
 );
 COMMENT ON TABLE :"schema".ask_saved IS 'Saved ask-db questions: run the query with ask_run(query, settings).';
 
-REVOKE ALL ON FUNCTION :"schema".ask_run(text, jsonb, int), :"schema".ask_schema() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION :"schema".ask_run(text, jsonb, int), :"schema".ask_schema() TO :web_roles;
-GRANT SELECT, INSERT, UPDATE, DELETE ON :"schema".ask_saved TO :web_roles;
+-- 5. Corrections: what the app's people tell the model after an answer goes wrong ("a client is a row of
+-- customer, not of contact"). ask_notes() gives the model the active ones with every question, oldest first; turn one
+-- off with active = false. Everyone with a web role shares them; add row security if they shouldn't (an app with
+-- several organizations usually wants each to have its own).
+CREATE TABLE IF NOT EXISTS :"schema".ask_correction (
+  id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  note     text NOT NULL CHECK (btrim(note) <> '' AND length(note) <= 2000),
+  question text,
+  active   boolean NOT NULL DEFAULT true,
+  added_by text DEFAULT nullif(current_setting('request.jwt.claims', true), '')::json ->> 'email',
+  added_at timestamptz NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE :"schema".ask_correction IS
+  'Corrections for ask-db''s model: ask_notes() sends the active ones with every question.';
+
+CREATE OR REPLACE FUNCTION :"schema".ask_notes() RETURNS json LANGUAGE sql STABLE
+SET search_path = :"schema", pg_temp
+AS $fn$
+  SELECT coalesce(json_agg(note ORDER BY added_at, id), '[]')
+    FROM (SELECT note, added_at, id FROM ask_correction WHERE active ORDER BY added_at DESC, id DESC LIMIT 200) c
+$fn$;
+
+REVOKE ALL ON FUNCTION :"schema".ask_run(text, jsonb, int), :"schema".ask_schema(), :"schema".ask_notes() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION :"schema".ask_run(text, jsonb, int), :"schema".ask_schema(), :"schema".ask_notes() TO :web_roles;
+GRANT SELECT, INSERT, UPDATE, DELETE ON :"schema".ask_saved, :"schema".ask_correction TO :web_roles;
 
 COMMIT;
 
--- 5. A time limit. A function can't limit the statement it runs in, so set it before: in PostgREST's
+-- 6. A time limit. A function can't limit the statement it runs in, so set it before: in PostgREST's
 -- db-pre-request function (add these lines to yours, or create one and set db-pre-request = "<schema>.pre_request").
 --
 --   CREATE FUNCTION api.pre_request() RETURNS void LANGUAGE plpgsql AS $$
@@ -111,5 +133,5 @@ COMMIT;
 --     END IF;
 --   END $$;
 --
--- 6. Describe the tables and columns with COMMENT ON in the app's own migrations: ask_schema() gives the model
+-- 7. Describe the tables and columns with COMMENT ON in the app's own migrations: ask_schema() gives the model
 -- those comments, and they're the best way to make its queries right.

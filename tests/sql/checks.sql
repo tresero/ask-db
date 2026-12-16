@@ -108,4 +108,27 @@ EXCEPTION WHEN insufficient_privilege THEN NULL;
 END $$;
 ROLLBACK;
 
+-- Corrections: who added one is recorded; ask_notes gives the active ones, oldest first; ask_schema leaves them out.
+BEGIN;
+SET LOCAL ROLE authenticator;
+SELECT set_config('role', 'web_user', true), set_config('request.jwt.claims', '{"org": 1, "email": "ann@example.org"}', true);
+DO $$
+DECLARE who text;
+BEGIN
+  INSERT INTO api.ask_correction (note, question, added_at) VALUES ('Older.', 'q', now() - interval '1 day')
+    RETURNING added_by INTO who;
+  ASSERT who = 'ann@example.org', 'added_by: ' || coalesce(who, 'null');
+  INSERT INTO api.ask_correction (note) VALUES ('Newer.');
+  INSERT INTO api.ask_correction (note, active) VALUES ('Off.', false);
+  ASSERT api.ask_notes()::jsonb = '["Older.", "Newer."]', 'ask_notes: ' || api.ask_notes();
+  ASSERT (SELECT bool_and(t ->> 'name' NOT IN ('ask_saved', 'ask_correction')) FROM json_array_elements(api.ask_schema()) t),
+         'ask_schema lists corrections';
+  BEGIN
+    INSERT INTO api.ask_correction (note) VALUES ('  ');
+    RAISE EXCEPTION 'empty correction saved';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+END $$;
+ROLLBACK;
+
 \echo 'SQL checks: PASS'

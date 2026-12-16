@@ -13,8 +13,8 @@ they can see.
 
 1. The app's Ask page sends the question, with the person's token, to ask-db.
 2. ask-db asks the app's database, as that person, which tables and columns they can see, with their descriptions.
-3. It sends the model the question, those descriptions and the app's notes (from server config), and the model writes
-   a query.
+3. It sends the model the question, those descriptions, the app's notes (from server config) and its corrections (from
+   the app's database), and the model writes a query.
 4. ask-db runs the query through the app's API. If it fails, the model gets the error and may try again, a few times.
 5. The page gets the rows, the query and, where the app shares results with the model, a short answer.
 
@@ -36,6 +36,7 @@ apps, reachable only through each app's own site at `/ask`. Server config (not i
 - `ask_schema()`: the tables and views the caller can read, with their columns and `COMMENT ON` descriptions. The
   descriptions live in the app's own migrations, next to the tables they describe.
 - `ask_saved`: saved questions (below).
+- `ask_correction` and `ask_notes()`: corrections (below).
 - Only PostgREST's login role may call `set_config()` (see Safety).
 
 **In each app**, an Ask page: the question box, the answer, a sortable table with CSV download, the query, and Save.
@@ -46,6 +47,18 @@ An example page for react-admin / ra-core apps is in this repo.
 Save a good answer to keep its name, question and query. Running a saved question runs the stored query directly: no
 model, no cost, the same query every time. The model writes values worth changing as named settings with a default
 (`months = 6`), so a saved question like "books not sold in 6 months" asks for Months when it is run.
+
+## Corrections
+
+Each question stands alone, so a wrong answer teaches the model nothing. A correction does: under an answer, the
+person writes what the model got wrong ("a client is a row of customer, not of contact"), and the Ask page
+adds it to the app's `ask_correction` table. ask-db reads the active ones with `ask_notes()`, as the person asking,
+and sends them with every question after the notes, which they override where the two disagree. The newest 20,000
+characters' worth are sent.
+
+Corrections live in the app's own database, next to its data, and are edited there (turn one off with
+`active = false`). Row security applies as anywhere: an app with several organizations can give each its own. An app
+without `ask_notes()` simply has none.
 
 ## Providers
 
@@ -61,7 +74,7 @@ OpenRouter still refuses. Each app is also limited to zero-data-retention endpoi
 
 ## What leaves the server
 
-- The question, and the table descriptions and notes, always go to the provider.
+- The question, and the table descriptions, notes and corrections, always go to the provider.
 - Result rows go only where the app's config allows it. With results kept home, the model never sees the data: it
   only writes the query, and there is no written answer. Use this for personal data (GDPR).
 - Anything typed into the question goes to the provider: the Ask page says so where personal data is held.

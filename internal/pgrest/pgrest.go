@@ -1,11 +1,12 @@
-// Package pgrest calls an app's ask_schema and ask_run functions through its PostgREST API, with the token of the
-// person asking. ask-db holds no database credentials: what they can see is the app's decision.
+// Package pgrest calls an app's ask_schema, ask_notes and ask_run functions through its PostgREST API, with the
+// token of the person asking. ask-db holds no database credentials: what they can see is the app's decision.
 package pgrest
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 )
@@ -65,6 +66,18 @@ type Result struct {
 func (c *Client) Schema(ctx context.Context, token string) ([]Table, error) {
 	var out []Table
 	return out, c.call(ctx, token, "ask_schema", struct{}{}, &out)
+}
+
+// Notes returns the corrections the app's people wrote for the model (ask_notes), oldest first. An app without
+// ask_notes has none.
+func (c *Client) Notes(ctx context.Context, token string) ([]string, error) {
+	var out []string
+	err := c.call(ctx, token, "ask_notes", struct{}{}, &out)
+	var e *Error
+	if errors.As(err, &e) && e.Status == http.StatusNotFound {
+		return nil, nil
+	}
+	return out, err
 }
 
 // Run runs one read-only query, with values for its {{name}} placeholders.

@@ -65,6 +65,10 @@ check "schema" 200 '"name" : "note"' -X POST "$api/rpc/ask_schema" -H "Authoriza
 check "save" 201 '' -X POST "$api/ask_saved" -H "Authorization: Bearer $org2" -H 'Content-Type: application/json' \
   -d '{"name": "Notes", "query": "select body from note"}'
 check "saved_by" 200 '"saved_by":"bo@example.org"' "$api/ask_saved?select=saved_by" -H "Authorization: Bearer $org1"
+check "correct" 201 '' -X POST "$api/ask_correction" -H "Authorization: Bearer $org1" -H 'Content-Type: application/json' \
+  -d '{"note": "A note is a row of note.", "question": "Which notes?"}'
+check "notes" 200 '["A note is a row of note."]' -X POST "$api/rpc/ask_notes" -H "Authorization: Bearer $org1" \
+  -H 'Content-Type: application/json' -d '{}'
 if [[ $fail != 0 ]]; then
   echo "--- PostgREST log"; cat "$dir/log"
   exit 1

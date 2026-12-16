@@ -69,6 +69,8 @@ func fakeAPI(t *testing.T) *httptest.Server {
 		case "/rpc/ask_schema":
 			_, _ = w.Write([]byte(`[{"name":"book","kind":"view","comment":"One row per book.",
 				"columns":[{"name":"title","type":"text","comment":"The title."},{"name":"id","type":"bigint","comment":null}]}]`))
+		case "/rpc/ask_notes":
+			_, _ = w.Write([]byte(`["Refunds are negative.", " ", "A client is a customer.\nNot a contact."]`))
 		case "/rpc/ask_run":
 			var in struct {
 				Query    string         `json:"query"`
@@ -118,7 +120,7 @@ func TestAskSharedResults(t *testing.T) {
 		t.Errorf("spend %+v cost %v", sp, ans.Cost)
 	}
 	for _, want := range []string{"Money is in USD.", "## book (view)", "One row per book.", "- title (text): The title.",
-		"- id (bigint)\n", "up to 50 rows"} {
+		"- id (bigint)\n", "up to 50 rows", "# Corrections", "- Refunds are negative.\n- A client is a customer.\n  Not a contact."} {
 		if !strings.Contains(m.system, want) {
 			t.Errorf("system prompt lacks %q", want)
 		}
@@ -253,5 +255,19 @@ func TestHandler(t *testing.T) {
 	rec = post(svc, "books", "Bearer tok", `{"question":"Weather?"}`)
 	if rec.Code != 422 || !strings.Contains(rec.Body.String(), "don't hold that") {
 		t.Errorf("no answer: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestCorrectionsKeepTheNewest(t *testing.T) {
+	old := strings.Repeat("o", maxCorrections-10)
+	got := corrections([]string{old, "  ", "first new", "second new"})
+	if len(got) != 2 || got[0] != "first new" || got[1] != "second new" {
+		t.Errorf("kept %q", got)
+	}
+	if got := corrections([]string{"a", "b"}); len(got) != 2 || got[0] != "a" {
+		t.Errorf("kept %q", got)
+	}
+	if got := corrections(nil); got != nil {
+		t.Errorf("none: %q", got)
 	}
 }

@@ -50,7 +50,37 @@ const homeNote = `
 
 You never see the rows: run_query tells you only the columns and how many rows came back, because the data stays on the server. Use that to check the query did what you meant. Your answer must describe what the table shows without stating any values from it.`
 
-func systemPrompt(app *App, tables []pgrest.Table) string {
+const correctionsNote = `
+
+# Corrections
+
+The people who use this app wrote these after answers that went wrong. Follow them; where one disagrees with the notes above, the correction wins.
+`
+
+// maxCorrections is how much of the corrections goes in the prompt, in characters: the newest are kept.
+const maxCorrections = 20000
+
+// corrections keeps the newest of the app's corrections that fit, oldest first, without empty ones.
+func corrections(notes []string) []string {
+	var kept []string
+	size := 0
+	for i := len(notes) - 1; i >= 0; i-- {
+		n := strings.TrimSpace(notes[i])
+		if n == "" {
+			continue
+		}
+		if size += len(n); size > maxCorrections {
+			break
+		}
+		kept = append(kept, n)
+	}
+	for i, j := 0, len(kept)-1; i < j; i, j = i+1, j-1 {
+		kept[i], kept[j] = kept[j], kept[i]
+	}
+	return kept
+}
+
+func systemPrompt(app *App, tables []pgrest.Table, fixes []string) string {
 	var b strings.Builder
 	b.WriteString(instructions)
 	if app.ShareResults {
@@ -60,6 +90,12 @@ func systemPrompt(app *App, tables []pgrest.Table) string {
 	}
 	if notes := strings.TrimSpace(app.Notes); notes != "" {
 		b.WriteString("\n\n# About this app\n\n" + notes)
+	}
+	if kept := corrections(fixes); len(kept) > 0 {
+		b.WriteString(correctionsNote)
+		for _, n := range kept {
+			b.WriteString("\n- " + strings.ReplaceAll(n, "\n", "\n  "))
+		}
 	}
 	b.WriteString("\n\n# Tables and views\n")
 	for _, t := range tables {
